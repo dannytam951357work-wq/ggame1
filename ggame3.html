@@ -1,0 +1,468 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Expedition: Blade of Time (Mobile Optimized)</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Cinzel:wght@400;700;900&family=Noto+Sans+TC:wght@300;500;700&display=swap');
+
+        :root {
+            --primary-gold: #fbbf24;
+            --danger-red: #ef4444;
+            --player-blue: #3b82f6;
+        }
+
+        body {
+            background-color: #050505;
+            color: #f8fafc;
+            font-family: 'Noto Sans TC', sans-serif;
+            overflow: hidden;
+            user-select: none;
+            touch-action: manipulation;
+        }
+
+        .cinzel { font-family: 'Cinzel', serif; }
+
+        /* QTE 核心視覺 */
+        .qte-overlay {
+            position: absolute;
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            width: 180px;
+            height: 180px;
+            pointer-events: none;
+            z-index: 100;
+        }
+        @media (min-width: 768px) {
+            .qte-overlay { width: 240px; height: 240px; }
+        }
+
+        .qte-svg { transform: rotate(-90deg); width: 100%; height: 100%; }
+        .qte-base { fill: none; stroke: rgba(255, 255, 255, 0.05); stroke-width: 8; }
+        .qte-zone {
+            fill: none;
+            stroke: rgba(251, 191, 36, 0.2);
+            stroke-width: 12;
+            stroke-dasharray: 47.1 141.3;
+            stroke-dashoffset: -141.3;
+        }
+        .qte-line {
+            fill: none;
+            stroke: #fff;
+            stroke-width: 8;
+            stroke-linecap: round;
+            stroke-dasharray: 188.4;
+            stroke-dashoffset: 188.4;
+            filter: drop-shadow(0 0 8px rgba(255, 255, 255, 0.5));
+        }
+        .active-zone .qte-line {
+            stroke: var(--primary-gold);
+            filter: drop-shadow(0 0 15px var(--primary-gold));
+        }
+
+        /* 戰鬥區域佈局 */
+        .character-container {
+            position: relative;
+            width: 100%;
+            height: 100%;
+            overflow: hidden;
+        }
+
+        /* 主角：左下角 */
+        #player-wrapper {
+            position: absolute;
+            bottom: 15%;
+            left: 5%;
+            transition: transform 0.2s cubic-bezier(0.175, 0.885, 0.32, 1.275);
+            transform: scale(0.7);
+        }
+
+        /* BOSS：右上角 */
+        #boss-wrapper {
+            position: absolute;
+            top: 10%;
+            right: 5%;
+            transition: transform 0.5s ease-out;
+            transform: scale(0.6);
+        }
+
+        @media (min-width: 768px) {
+            #player-wrapper { left: 15%; transform: scale(1); }
+            #boss-wrapper { right: 15%; transform: scale(1); }
+        }
+
+        .sword-glow { filter: drop-shadow(0 0 10px var(--player-blue)); }
+
+        /* 傷害數值動畫 */
+        .dmg-popup {
+            position: absolute;
+            pointer-events: none;
+            animation: dmgPop 0.8s ease-out forwards;
+            font-weight: 900;
+            z-index: 150;
+        }
+
+        @keyframes dmgPop {
+            0% { opacity: 0; transform: translateY(0) scale(0.5); }
+            25% { opacity: 1; transform: translateY(-20px) scale(1.5); }
+            100% { opacity: 0; transform: translateY(-80px) scale(1); }
+        }
+
+        /* 按鈕樣式 */
+        .action-btn {
+            background: linear-gradient(135deg, #111 0%, #222 100%);
+            border: 1px solid #444;
+            clip-path: polygon(10% 0, 100% 0, 90% 100%, 0 100%);
+            transition: all 0.2s;
+            -webkit-tap-highlight-color: transparent;
+        }
+        .action-btn:active { transform: scale(0.95); }
+
+        /* 震動與閃光 */
+        .shake { animation: shakeAnim 0.3s linear; }
+        @keyframes shakeAnim {
+            0%, 100% { transform: translate(0,0); }
+            20% { transform: translate(-8px, 4px); }
+            40% { transform: translate(8px, -4px); }
+            60% { transform: translate(-8px, -4px); }
+            80% { transform: translate(8px, 4px); }
+        }
+
+        .flash {
+            position: fixed;
+            inset: 0;
+            background: white;
+            pointer-events: none;
+            z-index: 200;
+            opacity: 0;
+        }
+    </style>
+</head>
+<body class="h-screen w-screen flex flex-col items-center justify-center bg-black">
+
+    <div id="flash-effect" class="flash"></div>
+
+    <!-- 遊戲容器：強制佔滿螢幕高度，防止滾動 -->
+    <div id="game-window" class="relative w-full max-w-6xl h-full md:h-[85vh] bg-neutral-900 bg-opacity-40 md:rounded-3xl border-white/5 border-x md:border shadow-2xl flex flex-col overflow-hidden">
+        
+        <!-- 頂部血量欄 -->
+        <div class="flex justify-between p-4 md:p-10 z-20 shrink-0">
+            <div class="w-2/5 md:w-80">
+                <div class="flex justify-between items-end mb-1">
+                    <span class="cinzel text-lg md:text-3xl font-black text-blue-400 tracking-tighter">遠征者</span>
+                    <span id="player-hp-val" class="font-mono text-[10px] opacity-50">100/100</span>
+                </div>
+                <div class="h-1 bg-white/10 rounded-full overflow-hidden">
+                    <div id="player-hp-bar" class="h-full bg-blue-500 transition-all duration-500 w-full"></div>
+                </div>
+            </div>
+
+            <div class="w-2/5 md:w-80 text-right">
+                <div class="flex justify-between items-end mb-1 flex-row-reverse">
+                    <span class="cinzel text-lg md:text-3xl font-black text-red-600 tracking-tighter">審判官</span>
+                    <span id="boss-hp-val" class="font-mono text-[10px] opacity-50">1500/1500</span>
+                </div>
+                <div class="h-1 bg-white/10 rounded-full overflow-hidden">
+                    <div id="boss-hp-bar" class="h-full bg-red-600 transition-all duration-500 w-full"></div>
+                </div>
+            </div>
+        </div>
+
+        <!-- 戰鬥區域：自動延伸佔據剩餘空間 -->
+        <div class="relative flex-grow character-container">
+            
+            <!-- 玩家 (左下角) -->
+            <div id="player-wrapper">
+                <svg width="220" height="220" viewBox="0 0 100 100" class="sword-glow">
+                    <path d="M40 80 L35 40 L50 25 L65 40 L60 80 Z" fill="#1e293b" />
+                    <circle cx="50" cy="20" r="8" fill="#334155" />
+                    <g transform="translate(55, 35) rotate(-20)">
+                        <rect x="0" y="-2" width="60" height="4" fill="#e2e8f0" rx="2" />
+                        <rect x="-5" y="-6" width="4" height="12" fill="#94a3b8" rx="1" />
+                        <rect x="-10" y="-1.5" width="10" height="3" fill="#475569" rx="1" />
+                    </g>
+                    <path d="M40 40 Q20 50 15 85 L35 80 Z" fill="#1e3a8a" opacity="0.8" />
+                </svg>
+            </div>
+
+            <!-- BOSS (右上角) -->
+            <div id="boss-wrapper">
+                <svg width="280" height="280" viewBox="0 0 100 100">
+                    <defs>
+                        <radialGradient id="eyeGrad">
+                            <stop offset="0%" stop-color="#ff0000" />
+                            <stop offset="100%" stop-color="#440000" />
+                        </radialGradient>
+                    </defs>
+                    <path d="M20 90 Q50 10 80 90 Z" fill="#111" />
+                    <path d="M30 85 L50 20 L70 85 Z" fill="#000" />
+                    <circle cx="50" cy="45" r="12" fill="url(#eyeGrad)">
+                        <animate attributeName="r" values="12;14;12" dur="2s" repeatCount="indefinite" />
+                    </circle>
+                    <rect x="42" y="44" width="16" height="2" fill="#000" />
+                </svg>
+            </div>
+
+            <!-- QTE 環狀 UI (始終置中) -->
+            <div id="qte-system" class="qte-overlay hidden">
+                <svg class="qte-svg" viewBox="0 0 100 100">
+                    <circle class="qte-base" cx="50" cy="50" r="30"></circle>
+                    <circle class="qte-zone" cx="50" cy="50" r="30"></circle>
+                    <circle id="qte-line" class="qte-line" cx="50" cy="50" r="30"></circle>
+                </svg>
+                <div class="absolute inset-0 flex flex-col items-center justify-center">
+                    <span id="qte-label" class="text-[8px] font-black tracking-[0.4em] uppercase text-white/30">Focus</span>
+                    <span id="qte-mult" class="text-xl md:text-3xl font-black cinzel text-white mt-1">x1.0</span>
+                </div>
+            </div>
+
+            <!-- 戰鬥回饋文字 -->
+            <div id="battle-msg" class="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-32 text-2xl md:text-5xl font-black cinzel italic opacity-0 transition-all text-center whitespace-nowrap z-[110]">
+                PERFECT!
+            </div>
+        </div>
+
+        <!-- 底部指令盤 -->
+        <div id="command-panel" class="p-4 md:p-10 bg-black/80 backdrop-blur-xl border-t border-white/5 shrink-0 z-20">
+            <div class="flex flex-row justify-center gap-3 md:gap-10">
+                <button onclick="initiateAction('attack')" id="btn-atk" class="action-btn flex-1 md:flex-none px-4 md:px-16 py-4 md:py-6 text-white font-bold cinzel text-xs md:text-lg tracking-widest uppercase">
+                    長劍突刺
+                </button>
+                <button onclick="initiateAction('heal')" id="btn-heal" class="action-btn flex-1 md:flex-none px-4 md:px-16 py-4 md:py-6 text-white font-bold cinzel text-xs md:text-lg tracking-widest uppercase">
+                    回復
+                </button>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        const game = {
+            p: { hp: 100, max: 100, atk: 50 },
+            b: { hp: 1500, max: 1500, atk: 35 },
+            isQte: false,
+            qteStart: 0,
+            qteDur: 1400,
+            type: 'attack',
+            turn: 'p',
+            raf: null
+        };
+
+        const CIRCUM = 2 * Math.PI * 30;
+
+        const qteLine = document.getElementById('qte-line');
+        const qteMult = document.getElementById('qte-mult');
+        const qteSys = document.getElementById('qte-system');
+        const battleMsg = document.getElementById('battle-msg');
+        const flash = document.getElementById('flash-effect');
+        const gameWin = document.getElementById('game-window');
+
+        function updateDisplay() {
+            document.getElementById('player-hp-bar').style.width = (game.p.hp / game.p.max * 100) + '%';
+            document.getElementById('player-hp-val').innerText = `${Math.ceil(game.p.hp)} / ${game.p.max}`;
+            document.getElementById('boss-hp-bar').style.width = (game.b.hp / game.b.max * 100) + '%';
+            document.getElementById('boss-hp-val').innerText = `${Math.ceil(game.b.hp)} / ${game.b.max}`;
+        }
+
+        function initiateAction(type) {
+            if (game.turn !== 'p') return;
+            setControls(true);
+
+            if (type === 'attack') {
+                game.turn = 'busy';
+                setTimeout(() => startQTE('attack', 1400), 200);
+            } else {
+                game.p.hp = Math.min(game.p.max, game.p.hp + 40);
+                updateDisplay();
+                showStatus("RECOVERING", "text-blue-400");
+                setTimeout(enemyPhase, 1200);
+            }
+        }
+
+        function startQTE(type, dur) {
+            game.isQte = true;
+            game.type = type;
+            game.qteStart = Date.now();
+            game.qteDur = dur;
+            
+            qteSys.classList.remove('hidden');
+            document.getElementById('qte-label').innerText = type === 'attack' ? 'Power' : 'Parry';
+            
+            const loop = () => {
+                if (!game.isQte) return;
+                const p = Math.min((Date.now() - game.qteStart) / game.qteDur, 1);
+                qteLine.style.strokeDashoffset = CIRCUM * (1 - p);
+                
+                if (type === 'attack') {
+                    const m = getMultiplier(p);
+                    qteMult.innerText = `x${m.toFixed(1)}`;
+                    if (p >= 0.75) {
+                        qteSys.classList.add('active-zone');
+                        qteMult.classList.add('text-yellow-500');
+                    } else {
+                        qteSys.classList.remove('active-zone');
+                        qteMult.classList.remove('text-yellow-500');
+                    }
+                }
+                if (p >= 1) finishQTE(0);
+                else game.raf = requestAnimationFrame(loop);
+            };
+            game.raf = requestAnimationFrame(loop);
+        }
+
+        function getMultiplier(p) {
+            if (p < 0.75) return 0.2;
+            return 1.0 + ((p - 0.75) / 0.25) * 3.0;
+        }
+
+        function handleInput() {
+            if (!game.isQte) return;
+            const p = (Date.now() - game.qteStart) / game.qteDur;
+            finishQTE(p);
+        }
+
+        function finishQTE(p) {
+            game.isQte = false;
+            cancelAnimationFrame(game.raf);
+            qteSys.classList.add('hidden');
+            qteSys.classList.remove('active-zone');
+
+            if (game.type === 'attack') {
+                const mult = getMultiplier(p);
+                const finalDmg = game.p.atk * mult;
+                game.b.hp = Math.max(0, game.b.hp - finalDmg);
+                
+                let rating = "MISS";
+                let color = "text-neutral-500";
+                
+                if (p >= 0.95) { 
+                    rating = "ULTIMATE!!"; color = "text-yellow-400"; 
+                    screenFlash('#fff', 0.5); 
+                    gameWin.classList.add('shake');
+                    setTimeout(() => gameWin.classList.remove('shake'), 400);
+                }
+                else if (p >= 0.75) { rating = "PERFECT"; color = "text-white"; }
+                
+                showStatus(rating, color);
+                popDamage(finalDmg, color, p >= 0.95, 'boss');
+                
+                // 向右上方突刺動畫
+                const pSpr = document.getElementById('player-wrapper');
+                pSpr.style.transform = window.innerWidth < 768 
+                    ? 'translate(30px, -30px) scale(0.8)' 
+                    : 'translate(60px, -60px) scale(1.1)';
+                
+                setTimeout(() => {
+                    pSpr.style.transform = window.innerWidth < 768 ? 'scale(0.7)' : 'scale(1)';
+                    updateDisplay();
+                    if (game.b.hp <= 0) endGame(true);
+                    else enemyPhase();
+                }, 700);
+            } else {
+                const parry = p >= 0.85 && p <= 0.98;
+                const block = p >= 0.70 && p < 0.85;
+                const reduction = parry ? 1 : (block ? 0.6 : 0);
+                
+                const dmg = game.b.atk * (1 - reduction);
+                game.p.hp = Math.max(0, game.p.hp - dmg);
+                
+                showStatus(parry ? "PARRY!!" : (block ? "BLOCK" : "HIT"), parry ? "text-yellow-400" : "text-red-500");
+                popDamage(dmg, parry ? "text-yellow-400" : "text-red-600", false, 'player');
+                
+                if (parry) screenFlash('#f00', 0.1);
+                
+                updateDisplay();
+                setTimeout(() => {
+                    if (game.p.hp <= 0) endGame(false);
+                    else { game.turn = 'p'; setControls(false); }
+                }, 1000);
+            }
+        }
+
+        function enemyPhase() {
+            game.turn = 'b';
+            setControls(true);
+            setTimeout(() => {
+                showStatus("INCOMING", "text-red-600");
+                // BOSS 向左下方壓迫
+                document.getElementById('boss-wrapper').style.transform = window.innerWidth < 768 
+                    ? 'translate(-20px, 20px) scale(0.7)' 
+                    : 'translate(-40px, 40px) scale(1.1)';
+                setTimeout(() => {
+                    document.getElementById('boss-wrapper').style.transform = window.innerWidth < 768 ? 'scale(0.6)' : 'scale(1)';
+                    startQTE('defend', 1100);
+                }, 500);
+            }, 800);
+        }
+
+        function popDamage(val, cls, crit, target) {
+            const d = document.createElement('div');
+            d.className = `dmg-popup ${cls} ${crit ? 'text-4xl md:text-7xl' : 'text-2xl md:text-5xl'}`;
+            d.innerHTML = `<span>${Math.floor(val)}</span>`;
+            
+            // 根據目標位置顯示傷害數字
+            if (target === 'boss') {
+                d.style.right = '20%';
+                d.style.top = '25%';
+            } else {
+                d.style.left = '20%';
+                d.style.bottom = '25%';
+            }
+            
+            document.body.appendChild(d);
+            setTimeout(() => d.remove(), 800);
+        }
+
+        function showStatus(txt, cls) {
+            battleMsg.innerText = txt;
+            battleMsg.className = `absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-32 text-2xl md:text-6xl font-black cinzel italic tracking-widest ${cls} z-[110]`;
+            battleMsg.style.opacity = '1';
+            setTimeout(() => battleMsg.style.opacity = '0', 800);
+        }
+
+        function setControls(d) {
+            document.getElementById('btn-atk').disabled = d;
+            document.getElementById('btn-heal').disabled = d;
+            document.getElementById('command-panel').style.opacity = d ? '0.3' : '1';
+        }
+
+        function screenFlash(color, op) {
+            flash.style.backgroundColor = color;
+            flash.style.opacity = op;
+            setTimeout(() => flash.style.opacity = '0', 150);
+        }
+
+        function endGame(win) {
+            const over = document.createElement('div');
+            over.className = "fixed inset-0 bg-black/95 flex flex-col items-center justify-center z-[300] p-4";
+            over.innerHTML = `
+                <h1 class="text-5xl md:text-9xl cinzel font-black ${win ? 'text-yellow-500' : 'text-red-700'} mb-16 animate-pulse text-center">
+                    ${win ? 'VICTORY' : 'DEFEAT'}
+                </h1>
+                <button onclick="location.reload()" class="w-full max-w-xs px-10 py-6 border-2 border-white/10 text-white cinzel tracking-[0.5em] hover:bg-white hover:text-black transition-all text-lg uppercase">
+                    重新開始
+                </button>
+            `;
+            document.body.appendChild(over);
+        }
+
+        window.addEventListener('keydown', e => { if (e.code === 'Space') { e.preventDefault(); handleInput(); } });
+        
+        // 為了防止手機雙擊縮放，使用 touchstart 並 preventDefault
+        gameWin.addEventListener('touchstart', (e) => {
+            if (game.isQte) {
+                e.preventDefault();
+                handleInput();
+            }
+        }, { passive: false });
+
+        window.addEventListener('mousedown', (e) => {
+            if (game.isQte) handleInput();
+        });
+
+        window.onload = updateDisplay;
+    </script>
+</body>
+</html>
